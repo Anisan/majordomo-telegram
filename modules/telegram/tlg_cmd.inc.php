@@ -25,6 +25,7 @@
    }
    $session->data['telegram_sort_cmd']=$sortby_cmd;
   }
+  $sortby_cmd=preg_replace('/[^\w ]/', '', (string)$sortby_cmd);
   if (!$sortby_cmd) $sortby_cmd="TITLE";
   $out['SORTBY']=$sortby_cmd;
   

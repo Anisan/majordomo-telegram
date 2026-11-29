@@ -1522,12 +1522,15 @@ class TelegramBot
      * \param $certificate InputFile Upload your public key certificate so that the root certificate in use can be checked
      * \return the JSON Telegram's reply.
      */
-    public function setWebhook($url, $certificate = '')
+    public function setWebhook($url, $certificate = '', $secret_token = '')
     {
         if ($certificate == '') {
             $requestBody = ['url' => $url];
         } else {
-            $requestBody = ['url' => $url, 'certificate' => "@$certificate"];
+            $requestBody = ['url' => $url, 'certificate' => curl_file_create($certificate)];
+        }
+        if ($secret_token != '') {
+            $requestBody['secret_token'] = $secret_token;
         }
 
         return $this->endpoint('setWebhook', $requestBody, true);

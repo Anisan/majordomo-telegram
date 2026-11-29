@@ -252,11 +252,11 @@ class telegram extends module {
                 if(trim($lines[$i]) == '') {
                     continue;
                 }
-                if($filter && preg_match('/' . preg_quote($filter) . '/is', $lines[$i])) {
-                    $res_lines[] = $lines[$i];
+                if($filter && preg_match('/' . preg_quote($filter, '/') . '/is', $lines[$i])) {
+                    $res_lines[] = htmlspecialchars($lines[$i]);
                     $added++;
                 } elseif(!$filter) {
-                    $res_lines[] = $lines[$i];
+                    $res_lines[] = htmlspecialchars($lines[$i]);
                     $added++;
                 }
                 if($added >= $limit) {
@@ -297,7 +297,12 @@ class telegram extends module {
             $this->saveConfig();
             header("HTTP/1.0: 200 OK\n");
             header('Content-Type: text/html; charset=utf-8');
-            $webhookRes = $this->telegramBot->setWebhook($this->config['TLG_WEBHOOK_URL']."/webhook_telegram.php",$this->config['TLG_WEBHOOK_CERT']);
+            $webhookRes = $this->telegramBot->setWebhook($this->config['TLG_WEBHOOK_URL']."/webhook_telegram.php",$this->config['TLG_WEBHOOK_CERT'],$this->getWebhookSecret());
+            if (!empty($webhookRes['ok'])) {
+                // Telegram now signs updates, webhook_telegram.php may enforce the secret
+                $this->config['TLG_WEBHOOK_SECRET_SET'] = 1;
+                $this->saveConfig();
+            }
             $this->debug($webhookRes);
             echo $webhookRes[description];
             exit;
@@ -315,24 +320,7 @@ class telegram extends module {
         global $sendMessage;
         if ($sendMessage)
         {
-            header("HTTP/1.0: 200 OK\n");
-            header('Content-Type: text/html; charset=utf-8');
-            $user=gr('user');
-            $text=gr('text');
-            $image = gr('image');
-            $silent=gr('silent');
-            if (!isset($silent)) {
-                $silent = NULL;
-            }
-            if ($image!='' && file_exists($image)) {
-                $this->sendImageToUser($user,$image, $text, null, '', $silent);
-            }
-            else if ($text!='') {
-                $this->sendMessageToUser($user, $text, null, '', $silent);
-            }
-
-            echo "Ok";
-            exit;
+            $this->requestSendMessage();
         }
         $out['TLG_TOKEN'] = $this->config['TLG_TOKEN'];
         $out['TLG_STORAGE'] = $this->config['TLG_STORAGE'];
@@ -615,24 +603,24 @@ class telegram extends module {
      * @access public
      */
     function delete_user($id) {
-        $rec = SQLSelectOne("SELECT * FROM tlg_user WHERE ID='$id'");
+        $rec = SQLSelectOne("SELECT * FROM tlg_user WHERE ID='" . (int)$id . "'");
         // some action for related tables
         SQLExec("DELETE FROM tlg_user WHERE ID='" . $rec['ID'] . "'");
         SQLExec("DELETE FROM tlg_user_cmd WHERE USER_ID='" . $rec['ID'] . "'");
     }
     function delete_cmd($id) {
-        $rec = SQLSelectOne("SELECT * FROM tlg_cmd WHERE ID='$id'");
+        $rec = SQLSelectOne("SELECT * FROM tlg_cmd WHERE ID='" . (int)$id . "'");
         // some action for related tables
         SQLExec("DELETE FROM tlg_cmd WHERE ID='" . $rec['ID'] . "'");
         SQLExec("DELETE FROM tlg_user_cmd WHERE CMD_ID='" . $rec['ID'] . "'");
     }
     function delete_event($id) {
-        $rec = SQLSelectOne("SELECT * FROM tlg_event WHERE ID='$id'");
+        $rec = SQLSelectOne("SELECT * FROM tlg_event WHERE ID='" . (int)$id . "'");
         // some action for related tables
         SQLExec("DELETE FROM tlg_event WHERE ID='" . $rec['ID'] . "'");
     }
     function delete_history($id) {
-        SQLExec("DELETE FROM tlg_history WHERE ID='" . $id . "'");
+        SQLExec("DELETE FROM tlg_history WHERE ID='" . (int)$id . "'");
     }
     function tlg_users(&$out) {
         require(DIR_MODULES . $this->name . '/tlg_users.inc.php');
@@ -1265,7 +1253,7 @@ class telegram extends module {
     }
 
     function init() {
-        $this->warning("Token bot - " . $this->config['TLG_TOKEN']);
+        $this->warning("Token bot - " . explode(':', (string)$this->config['TLG_TOKEN'])[0] . ":***");
         // create bot
         $me = $this->getMe();
         $this->debug($me);
@@ -1381,7 +1369,8 @@ class telegram extends module {
                 CURLOPT_POST => true,
                 CURLOPT_POSTFIELDS => $data_string,
                 CURLOPT_HEADER => true,
-                CURLOPT_HTTPHEADER => array('Content-Type:application/json', 'Content-Length: ' . strlen($data_string)))
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_HTTPHEADER => array('Content-Type:application/json', 'Content-Length: ' . strlen($data_string), 'X-Telegram-Bot-Api-Secret-Token: ' . $this->getWebhookSecret()))
             );
             curl_setopt($ch, CURLOPT_NOSIGNAL, 1);
             curl_setopt($ch, CURLOPT_TIMEOUT_MS, 100);
@@ -1389,6 +1378,43 @@ class telegram extends module {
             $result = curl_exec($ch);
             curl_close($ch);
         }
+    }
+    function getWebhookSecret() {
+        if (empty($this->config['TLG_WEBHOOK_SECRET'])) {
+            $this->config['TLG_WEBHOOK_SECRET'] = bin2hex(random_bytes(16));
+            $this->saveConfig();
+        }
+        return $this->config['TLG_WEBHOOK_SECRET'];
+    }
+    // polling: updates come only from the cycle, the secret is always required
+    // webhook: required once the webhook was set with the secret ("Set Webhook" pressed)
+    function checkWebhookSecret() {
+        $this->getConfig();
+        if ($this->config['TLG_WEBHOOK'] && empty($this->config['TLG_WEBHOOK_SECRET_SET']))
+            return true;
+        $secret = isset($this->config['TLG_WEBHOOK_SECRET']) ? (string)$this->config['TLG_WEBHOOK_SECRET'] : '';
+        $got = isset($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']) ? (string)$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] : '';
+        return $secret !== '' && hash_equals($secret, $got);
+    }
+    function requestSendMessage() {
+        header("HTTP/1.0: 200 OK\n");
+        header('Content-Type: text/html; charset=utf-8');
+        $user=gr('user');
+        $text=gr('text');
+        $image = gr('image');
+        $silent=gr('silent');
+        if ($silent === '') {
+            $silent = NULL;
+        }
+        if ($image!='' && file_exists($image)) {
+            $this->sendImageToUser($user,$image, $text, null, '', $silent);
+        }
+        else if ($text!='') {
+            $this->sendMessageToUser($user, $text, null, '', $silent);
+        }
+
+        echo "Ok";
+        exit;
     }
     function processMessage() {
         $skip = false;
@@ -1590,11 +1616,13 @@ class telegram extends module {
                 if($document) {
                     $file = $this->telegramBot->getFile($document["file_id"]);
                     $this->debug($file);
-                    $this->info("Get document from " . $chat_id . " - " . $document["file_name"]);
+                    // file name comes from the sender - keep it inside the storage folder
+                    $doc_name = basename(str_replace('\\', '/', (string)$document["file_name"]));
+                    $this->info("Get document from " . $chat_id . " - " . $doc_name);
                     if(!isset($file['error_code'])) {
-                        $file_path = $storage . $chat_id . DIRECTORY_SEPARATOR . "document" . DIRECTORY_SEPARATOR . $document["file_name"];
+                        $file_path = $storage . $chat_id . DIRECTORY_SEPARATOR . "document" . DIRECTORY_SEPARATOR . $doc_name;
                         if(file_exists($file_path))
-                            $file_path = $storage . $chat_id . DIRECTORY_SEPARATOR . "document" . DIRECTORY_SEPARATOR . $this->telegramBot->UpdateID() . "_" . $document["file_name"];
+                            $file_path = $storage . $chat_id . DIRECTORY_SEPARATOR . "document" . DIRECTORY_SEPARATOR . $this->telegramBot->UpdateID() . "_" . $doc_name;
                     } else {
                         $file_path = "";
                         $this->info($file['description']);
@@ -1612,6 +1640,7 @@ class telegram extends module {
                         $filename = $audio['title'] . "." . $path_parts['extension'];
                     if(isset($audio['performer']))
                         $filename = $audio['performer'] . "-" . $filename;
+                    $filename = str_replace(array('/', '\\'), '_', $filename);
                     $file_path = $storage . $chat_id . DIRECTORY_SEPARATOR . "audio" . DIRECTORY_SEPARATOR . $filename;
                     $type = 4;
                 }
@@ -1931,16 +1960,21 @@ class telegram extends module {
             global $op;
             if ($op == 'get_raw') {
 
-                $id = $_GET['id'];
+                $id = (int)gr('id');
                 
                 header("HTTP/1.0: 200 OK\n");
-                header('Content-Type: text/html; charset=utf-8');
+                header('Content-Type: text/plain; charset=utf-8');
 
                 $rec = SQLSelectOne("select * from tlg_history where ID=".$id);
                 
-                echo $rec['RAW'];
+                echo isset($rec['RAW']) ? $rec['RAW'] : '';
                 exit;
             }
+            // only message sending is available via /ajax/ (used by processSubscription)
+            if (gr('sendMessage')) {
+                $this->requestSendMessage();
+            }
+            return;
         }
         $this->admin($out);
     }

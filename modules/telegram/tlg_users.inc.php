@@ -30,6 +30,7 @@
    }
    $session->data['tlg_user_sort']=$sortby_user;
   }
+  $sortby_user=preg_replace('/[^\w ]/', '', (string)$sortby_user);
   if (!$sortby_user) $sortby_user="USER_ID";
   $out['SORTBY']=$sortby_user;
   

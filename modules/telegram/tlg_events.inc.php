@@ -23,6 +23,7 @@
    }
    $session->data['telegram_sort_event']=$sortby_event;
   }
+  $sortby_event=preg_replace('/[^\w ]/', '', (string)$sortby_event);
   if (!$sortby_event) $sortby_event="TITLE";
   $out['SORTBY']=$sortby_event;
   
