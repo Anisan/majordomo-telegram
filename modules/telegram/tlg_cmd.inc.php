@@ -12,7 +12,7 @@
   
   
   // FIELDS ORDER
-  $sortby_cmd = gr('$sortby_cmd');
+  $sortby_cmd = gr('sortby_cmd');
   if (!$sortby_cmd) {
    $sortby_cmd=isset($session->data['telegram_sort_cmd'])?$session->data['telegram_sort_cmd']:'';
   } else {
@@ -30,7 +30,7 @@
   
   // SEARCH RESULTS  
   $res=SQLSelect("SELECT * FROM tlg_cmd WHERE $qry ORDER BY ".$sortby_cmd);
-  if ($res[0]['ID']) {   
+  if (isset($res[0]['ID'])) {   
     paging($res, 20, $out); // search result paging
     colorizeArray($res);
     $total=count($res);

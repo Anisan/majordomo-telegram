@@ -70,11 +70,9 @@ if ($this->mode=='update') {
             $ok=0;
 		} else {
 			$error_code=0;
-            $ok=1;
 		}
 	} else {
 		$error_code=0;
-        $ok=1;
 	}
     
     

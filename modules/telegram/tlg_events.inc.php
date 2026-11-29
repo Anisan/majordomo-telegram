@@ -2,7 +2,9 @@
 
   global $session;
     
-  global $name;
+  $qry = "1";
+
+  $name = gr('name');
   if ($name!='') {
    $qry.=" AND TITLE LIKE '%".DBSafe($name)."%'";
    $out['TITLE']=$name;
@@ -27,7 +29,7 @@
   $out['SORTBY']=$sortby_event;
   
   // SEARCH RESULTS  
-  $res=SQLSelect("SELECT * FROM tlg_event ORDER BY ".$sortby_event);
+  $res=SQLSelect("SELECT * FROM tlg_event WHERE $qry ORDER BY ".$sortby_event);
   if (isset($res[0])) {
     paging($res, 20, $out); // search result paging
     colorizeArray($res);
