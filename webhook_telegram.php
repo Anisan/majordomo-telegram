@@ -20,6 +20,11 @@ include_once(DIR_MODULES . 'telegram/telegram.class.php');
 
 $telegram_module = new telegram();
 $telegram_module->getConfig();
+if (!$telegram_module->checkWebhookSecret()) {
+    http_response_code(403);
+    $db->Disconnect();
+    exit;
+}
 $telegram_module->processMessage();
 
 $db->Disconnect();

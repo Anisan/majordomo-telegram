@@ -3,12 +3,14 @@ $where = "";
 $filter = gr('filter');
 $user_id = gr('user_id');
 $filter_type = gr('filter_type');
-if ($filter)
+$filter = trim(preg_replace('/[^0-9,]/', '', (string)$filter), ',');
+$filter = preg_replace('/,+/', ',', $filter);
+if ($filter != '')
     $where = "where DIRECTION IN (".$filter.") OR USER_ID NOT IN (SELECT USER_ID from tlg_user)";
 if ($user_id)
-    $where = "where USER_ID = '".$user_id."'";
+    $where = "where USER_ID = '".DBSafe($user_id)."'";
 if ($filter_type!='')
-    $where = "where TYPE = '".$filter_type."'";
+    $where = "where TYPE = '".(int)$filter_type."'";
   // SEARCH RESULTS  
   $res=SQLSelect('SELECT ID,CREATED,USER_ID,DIRECTION,TYPE,MESSAGE FROM tlg_history '.$where.' ORDER BY CREATED DESC, ID DESC');
   $users_rec=SQLSelect('SELECT USER_ID, NAME FROM tlg_user');
@@ -46,8 +48,8 @@ if ($filter_type!='')
     $total=count($res);
     for($i=0;$i<$total;$i++) {
      // some action for every record if required
-     $res[$i]['MESSAGE'] = nl2br($res[$i]['MESSAGE']);
-     $res[$i]['NAME'] = $users[$res[$i]['USER_ID']];
+     $res[$i]['MESSAGE'] = nl2br(htmlspecialchars((string)$res[$i]['MESSAGE']));
+     $res[$i]['NAME'] = isset($users[$res[$i]['USER_ID']]) ? $users[$res[$i]['USER_ID']] : '';
     }
     $out['RESULT']=$res;
     $out['HISTORY_DAYS'] = $this->config['TLG_HISTORY_DAYS'] !== "" ? $this->config['TLG_HISTORY_DAYS'] : 7;

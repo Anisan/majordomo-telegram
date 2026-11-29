@@ -20,7 +20,7 @@ if ($this->owner->name=='panel') {
 }
 
 $table_name='tlg_user';
-$rec=SQLSelectOne("SELECT * FROM $table_name WHERE ID='$id'");
+$rec=SQLSelectOne("SELECT * FROM $table_name WHERE ID='".(int)$id."'");
     
     $res = SQLSelect("SELECT * FROM users");
     if ($res[0]) {
