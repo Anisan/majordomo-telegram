@@ -99,13 +99,13 @@ class TelegramBot
      * \param $post boolean tells if $content needs to be sends
      * \return the JSON Telegram's reply.
      */
-    public function endpoint($api, array $content, $post = true)
+    public function endpoint($api, array $content, $post = true, $timeout = 10)
     {
         $url = 'https://api.telegram.org/bot'.$this->bot_token.'/'.$api;
         if ($post) {
-            $reply = $this->sendAPIRequest($url, $content);
+            $reply = $this->sendAPIRequest($url, $content, true, $timeout);
         } else {
-            $reply = $this->sendAPIRequest($url, [], false);
+            $reply = $this->sendAPIRequest($url, [], false, $timeout);
         }
         return json_decode($reply, true);
     }
@@ -1479,7 +1479,10 @@ class TelegramBot
     {
         $file_url = 'https://api.telegram.org/file/bot'.$this->bot_token.'/'.$telegram_file_path;
 
-        $fp = fopen ($local_file_path, 'w+');
+        $fp = @fopen ($local_file_path, 'w+');
+        if (!$fp) {
+            return json_encode(['ok'=>false, 'description' => 'Cannot open file '.$local_file_path]);
+        }
 
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $file_url);
@@ -1804,7 +1807,7 @@ class TelegramBot
     public function UpdateCount()
     {
         // if (!$this->updates['result']) {
-        if (is_null($this->updates['result'])) {
+        if (!isset($this->updates['result'])) {
             return 0;
         } else {
             return count($this->updates['result']);
@@ -2894,7 +2897,8 @@ class TelegramBot
     public function getUpdates($offset = 0, $limit = 100, $timeout = 0, $update = true)
     {
         $content = ['offset' => $offset, 'limit' => $limit, 'timeout' => $timeout];
-        $this->updates = $this->endpoint('getUpdates', $content);
+        // curl must wait longer than the long poll itself
+        $this->updates = $this->endpoint('getUpdates', $content, true, (int)$timeout + 10);
         if ($update) {
             if (count($this->updates['result']) >= 1) { //for CLI working.
                 $last_element_id = $this->updates['result'][count($this->updates['result']) - 1]['update_id'] + 1;
@@ -2966,8 +2970,15 @@ class TelegramBot
         return false;
     }
 
-    private function sendAPIRequest($url, array $content, $post = true)
+    private function sendAPIRequest($url, array $content, $post = true, $timeout = 10)
     {
+        // file uploads need more time
+        foreach ($content as $value) {
+            if ($value instanceof CURLFile) {
+                $timeout = max($timeout, 120);
+                break;
+            }
+        }
         if (isset($content['chat_id'])) {
             $url = $url.'?chat_id='.$content['chat_id'];
             unset($content['chat_id']);
@@ -2976,7 +2987,8 @@ class TelegramBot
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_HEADER, false);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
         if ($post && count($content)) {
             curl_setopt($ch, CURLOPT_POST, 1);
             curl_setopt($ch, CURLOPT_POSTFIELDS, $content);

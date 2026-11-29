@@ -21,6 +21,7 @@ class telegram extends module {
      */
     private $telegramBot;
     private $last_update_id=0;
+    private $last_cleanup=0;
 
     function __construct() {
         $this->name = "telegram";
@@ -214,7 +215,7 @@ class telegram extends module {
         }
         else
         {
-            if ((time() - gg('cycle_telegramRun')) < (int)$this->config['TLG_TIMEOUT']*2 )
+            if ((time() - gg('cycle_telegramRun')) < 120 )
                 $out['CYCLERUN'] = 1;
             else
                 $out['CYCLERUN'] = 0;
@@ -274,7 +275,7 @@ class telegram extends module {
             $webhookInfo = $this->telegramBot->endpoint("getWebhookInfo", array(), false);;
             $this->debug($webhookInfo);
             $info = "<b>Url:</b> ".$webhookInfo["result"]["url"];
-            if ($info["result"]["has_custom_certificate"] == 1)
+            if (!empty($webhookInfo["result"]["has_custom_certificate"]))
                 $info .= "</br><b>Use custom certificate</b>";
             $info .= "</br><b>Pending update count:</b> ".$webhookInfo["result"]["pending_update_count"];
             if (isset($webhookInfo["result"]["last_error_date"]))
@@ -299,7 +300,7 @@ class telegram extends module {
             header('Content-Type: text/html; charset=utf-8');
             $webhookRes = $this->telegramBot->setWebhook($this->config['TLG_WEBHOOK_URL']."/webhook_telegram.php",$this->config['TLG_WEBHOOK_CERT']);
             $this->debug($webhookRes);
-            echo $webhookRes[description];
+            echo isset($webhookRes['description']) ? $webhookRes['description'] : (isset($webhookRes['curl_error']) ? $webhookRes['curl_error'] : 'Error');
             exit;
         }
         global $cleanwebhook;
@@ -309,7 +310,7 @@ class telegram extends module {
             header('Content-Type: text/html; charset=utf-8');
             $webhookRes = $this->telegramBot->deleteWebhook();
             $this->debug($webhookRes);
-            echo $webhookRes[description];
+            echo isset($webhookRes['description']) ? $webhookRes['description'] : (isset($webhookRes['curl_error']) ? $webhookRes['curl_error'] : 'Error');
             exit;
         }
         global $sendMessage;
@@ -847,7 +848,8 @@ class telegram extends module {
 
     // send message
     function sendMessage($user_id, $message, $keyboard = '', $parse_mode = 'HTML', $inline = '', $silent = false, $flags=array()) {
-        $splited = str_split($message, 4096);
+        $res = null;
+        $splited = $this->splitMessage($message, 4096);
         foreach ($splited as $mess) {
             $content = array(
                 'chat_id' => $user_id,
@@ -864,15 +866,25 @@ class telegram extends module {
         }
         return $res;
     }
+    function splitMessage($message, $limit = 4096) {
+        $message = (string)$message;
+        $parts = array();
+        $len = mb_strlen($message, 'UTF-8');
+        for ($i = 0; $i < $len; $i += $limit)
+            $parts[] = mb_substr($message, $i, $limit, 'UTF-8');
+        if (!count($parts)) $parts[] = '';
+        return $parts;
+    }
     function sendMessageTo($where, $message, array $key = NULL, $inline = '', $silent = NULL, $flags=array()) {
+        $res = null;
         $users = $this->getUsers($where);
         foreach($users as $user) {
             $user_id = $user['USER_ID'];
             if ($user_id === '0') $user_id = $user['NAME'];
             $keyboard = $this->buildKeyboard($user, $key);
-            if ($silent == NULL)
-                $silent = $user['SILENT'];
-            $res = $this->sendMessage($user_id,$message, $keyboard, 'HTML', $inline, $silent, $flags);
+            // NULL/'' - use the user's own setting
+            $user_silent = ($silent === NULL || $silent === '') ? $user['SILENT'] : $silent;
+            $res = $this->sendMessage($user_id,$message, $keyboard, 'HTML', $inline, $user_silent, $flags);
             $this->debug($res);
         }
         return $res;
@@ -904,35 +916,35 @@ class telegram extends module {
     }
     function sendImageTo($where, $image_path, $message = '', array $key = NULL, $inline = '', $silent = NULL, $flags=array()) {
         $img = curl_file_create($image_path, 'image/png');
+        $res = null;
         $users = $this->getUsers($where);
         foreach($users as $user) {
             $user_id = $user['USER_ID'];
             if ($user_id === '0') $user_id = $user['NAME'];
             $keyboard = $this->buildKeyboard($user, $key);
-            if ($silent == NULL)
-                $silent = $user['SILENT'];
+            $user_silent = ($silent === NULL || $silent === '') ? $user['SILENT'] : $silent;
             $content = array(
                 'chat_id' => $user_id,
                 'photo' => $img,
                 'caption' => $message,
                 'reply_markup' => $keyboard,
-                'disable_notification' => $silent
+                'disable_notification' => $user_silent
             );
             if ($inline != "")
                 $content['reply_markup'] = $inline;
-            foreach ($flags as $key => $value) $content[$key] = $value;
+            foreach ($flags as $flagname => $flagvalue) $content[$flagname] = $flagvalue;
             $res = $this->sendContent($content,"sendPhoto");
         }
         return $res;
     }
     function sendImageToUser($user_id, $image_path, $message = '', $key = NULL, $inline = '', $silent = NULL, $flags=array()) {
-        $this->sendImageTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $image_path, $message, $key, $inline, $silent, $flags);
+        return $this->sendImageTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $image_path, $message, $key, $inline, $silent, $flags);
     }
     function sendImageToAdmin($image_path, $message = '', $key = NULL, $inline = '', $silent = NULL, $flags=array()) {
-        $this->sendImageTo("ADMIN=1", $image_path, $message, $key, $inline, $silent, $flags);
+        return $this->sendImageTo("ADMIN=1", $image_path, $message, $key, $inline, $silent, $flags);
     }
     function sendImageToAll($image_path, $message = '', $key = NULL, $inline = '', $silent = NULL, $flags=array()) {
-        $this->sendImageTo("", $image_path, $message, $key, $inline, $silent, $flags);
+        return $this->sendImageTo("", $image_path, $message, $key, $inline, $silent, $flags);
     }
     ///send video
     function sendVideo($user_id, $video_path, $message = '', $keyboard = '', $inline = '') {
@@ -949,6 +961,7 @@ class telegram extends module {
         return $res;
     }
     function sendVideoTo($where, $video_path, $message = '', array $key = NULL, $inline = '') {
+        $res = null;
         $video = curl_file_create($video_path);
         $users = $this->getUsers($where);
         foreach($users as $user) {
@@ -968,20 +981,19 @@ class telegram extends module {
         return $res;
     }
     function sendVideoToUser($user_id, $video_path, $message = '', $key = NULL, $inline = '') {
-        $this->sendVideoTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $video_path, $message, $key, $inline);
+        return $this->sendVideoTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $video_path, $message, $key, $inline);
     }
     function sendVideoToAdmin($video_path, $message = '', $key = NULL, $inline = '') {
-        $this->sendVideoTo("ADMIN=1", $video_path, $message, $key, $inline);
+        return $this->sendVideoTo("ADMIN=1", $video_path, $message, $key, $inline);
     }
     function sendVideoToAll($video_path, $message = '', $key = NULL, $inline = '') {
-        $this->sendVideoTo("", $video_path, $message, $key, $inline);
+        return $this->sendVideoTo("", $video_path, $message, $key, $inline);
     }
     ///send album
     function sendAlbum($user_id, $image_paths, $message = '', $keyboard = '') {
         if (count($image_paths) == 1)
         {
-            $this->sendImage($user_id, $image_paths[0], $message, $keyboard);
-            return;
+            return $this->sendImage($user_id, $image_paths[0], $message, $keyboard);
         }
         $photos = array();
         $content = array(
@@ -990,9 +1002,12 @@ class telegram extends module {
         foreach($image_paths as $image) {
             $img = curl_file_create($image, 'image/png');
             $photo = array();
-            $photo['caption'] = $message;
+            // caption on the first item only - Telegram shows it as the album caption
+            if (!count($photos)) {
+                $photo['caption'] = $message;
+                $photo['parse_mode'] = 'HTML';
+            }
             $photo['type'] = 'photo';
-            $photo['parse_mode'] = 'HTML';
             $photo['media'] = 'attach://'.basename($image);//$img;
             $photos[]=$photo;
             $content[basename($image)]=$img;
@@ -1007,30 +1022,34 @@ class telegram extends module {
         foreach($image_paths as $image) {
             $img = curl_file_create($image, 'image/png');
             $photo = array();
-            $photo['caption'] = $message;
+            if (!count($photos)) {
+                $photo['caption'] = $message;
+                $photo['parse_mode'] = 'HTML';
+            }
             $photo['type'] = 'photo';
-            $photo['parse_mode'] = 'HTML';
             $photo['media'] = 'attach://'.basename($image);
             $photos[]=$photo;
             $content[basename($image)]=$img;
         }
         $content['media'] = json_encode($photos,true);
+        $res = null;
         $users = $this->getUsers($where);
         foreach($users as $user) {
             $user_id = $user['USER_ID'];
+            if ($user_id === '0') $user_id = $user['NAME'];
             $content['chat_id'] = $user_id;
             $res = $this->sendContent($content,"sendMediaGroup");
         }
         return $res;
     }
     function sendAlbumToUser($user_id, $image_paths, $message = '', $key = NULL) {
-        $this->sendAlbumTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $image_paths, $message, $key);
+        return $this->sendAlbumTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $image_paths, $message, $key);
     }
     function sendAlbumToAdmin($image_paths, $message = '', $key = NULL) {
-        $this->sendAlbumTo("ADMIN=1", $image_paths, $message, $key);
+        return $this->sendAlbumTo("ADMIN=1", $image_paths, $message, $key);
     }
     function sendAlbumToAll($image_paths, $message = '', $key = NULL) {
-        $this->sendAlbumTo("", $image_paths, $message, $key);
+        return $this->sendAlbumTo("", $image_paths, $message, $key);
     }
     //
     function sendFile($user_id, $file_path, $message = '', $keyboard = '', $inline='') {
@@ -1041,10 +1060,13 @@ class telegram extends module {
             'caption' => $message,
             'reply_markup' => $keyboard
         );
+        if ($inline != "")
+            $content['reply_markup'] = $inline;
         $res = $this->sendContent($content,"sendDocument");
         return $res;
     }
     function sendFileTo($where, $file_path, $message = '', array $key = NULL, $inline='') {
+        $res = null;
         $file = curl_file_create($file_path);
         $users = $this->getUsers($where);
         foreach($users as $user) {
@@ -1064,13 +1086,13 @@ class telegram extends module {
         return $res;
     }
     function sendFileToUser($user_id, $file_path, $message = '', $key = NULL, $inline='') {
-        $this->sendFileTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $file_path, $message, $key, $inline);
+        return $this->sendFileTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $file_path, $message, $key, $inline);
     }
     function sendFileToAdmin($file_path, $message = '', $key = NULL, $inline='') {
-        $this->sendFileTo("ADMIN=1", $file_path, $message, $key, $inline);
+        return $this->sendFileTo("ADMIN=1", $file_path, $message, $key, $inline);
     }
     function sendFileToAll($file_path, $message = '', $key = NULL, $inline='') {
-        $this->sendFileTo("", $file_path, $message, $key, $inline);
+        return $this->sendFileTo("", $file_path, $message, $key, $inline);
     }
     function sendSticker($user_id, $sticker, $keyboard = '', $inline='') {
         $content = array(
@@ -1084,6 +1106,7 @@ class telegram extends module {
         return $res;
     }
     function sendStickerTo($where, $sticker, array $key = NULL, $inline='') {
+        $res = null;
         $users = $this->getUsers($where);
         foreach($users as $user) {
             $user_id = $user['USER_ID'];
@@ -1101,13 +1124,13 @@ class telegram extends module {
         return $res;
     }
     function sendStickerToUser($user_id, $sticker, $key = NULL, $inline='') {
-        $this->sendStickerTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $sticker, $key, $inline);
+        return $this->sendStickerTo('(USER_ID="' . DBSafe($user_id) . '" OR NAME LIKE "' . DBSafe($user_id) .  '")', $sticker, $key, $inline);
     }
     function sendStickerToAdmin($sticker, $key = NULL, $inline='') {
-        $this->sendStickerTo("ADMIN=1", $sticker, $key, $inline);
+        return $this->sendStickerTo("ADMIN=1", $sticker, $key, $inline);
     }
     function sendStickerToAll($sticker, $key = NULL, $inline='') {
-        $this->sendStickerTo("", $sticker, $key, $inline);
+        return $this->sendStickerTo("", $sticker, $key, $inline);
     }
     function sendLocation($user_id, $lat, $lon, $keyboard = '', $inline='') {
         $content = array(
@@ -1122,6 +1145,7 @@ class telegram extends module {
         return $res;
     }
     function sendLocationTo($where, $lat, $lon, array $key = NULL, $inline='') {
+        $res = null;
         $users = $this->getUsers($where);
         foreach($users as $user) {
             $user_id = $user['USER_ID'];
@@ -1163,6 +1187,7 @@ class telegram extends module {
         return $res;
     }
     function sendVenueTo($where, $lat, $lon, $title, $address, array $key = NULL, $inline='') {
+        $res = null;
         $users = $this->getUsers($where);
         foreach($users as $user) {
             $user_id = $user['USER_ID'];
@@ -1206,6 +1231,7 @@ class telegram extends module {
 		return $res;
     }
     function sendVoiceTo($where, $file_path, $caption='', array $key = NULL, $inline='') {
+        $res = null;
         $file = curl_file_create($file_path);
 		$users = $this->getUsers($where);
         foreach($users as $user) {
@@ -1353,7 +1379,9 @@ class telegram extends module {
                 $type_proxy = CURLPROXY_HTTPS;
             $this->telegramBot->setProxy($this->config['TLG_PROXY_URL'],$this->config['TLG_PROXY_LOGIN'].':'.$this->config['TLG_PROXY_PASSWORD'], $type_proxy);
         }
-        $req = $this->telegramBot->getUpdates($this->last_update_id, 10, $this->config["TLG_TIMEOUT"], false);
+        // long poll is capped so the cycle keeps reporting that it is alive
+        $poll_timeout = min(max((int)$this->config["TLG_TIMEOUT"], 0), 30);
+        $req = $this->telegramBot->getUpdates($this->last_update_id, 10, $poll_timeout, false);
         if(isset($req['error_code']))
         {
             $this->saveData($req,5);
@@ -1393,12 +1421,11 @@ class telegram extends module {
     function processMessage() {
         $skip = false;
         $data = $this->telegramBot->getData();
-        echo $data;
         
         $this->saveData($data,0);
         
         $this->debug($data);
-        $bot_name = $this->config['TLG_BOTNAME'];
+        $bot_name = $this->config['TLG_BOT_USERNAME'];
 
         $poll_answer = $data['poll_answer'];
         if($poll_answer) {
@@ -1418,8 +1445,8 @@ class telegram extends module {
                     try {
                         eval($event['CODE']);
                     }
-                    catch(Exception $e) {
-                        registerError('telegram', sprintf('Exception in "%s" method ' . $e->getMessage(), $text));
+                    catch(Throwable $e) {
+                        registerError('telegram', 'Exception in "' . (isset($text) ? $text : '') . '" method ' . $e->getMessage());
                     }
                 }
                 if($skip) {
@@ -1447,7 +1474,7 @@ class telegram extends module {
 
         // поиск в базе пользователя
         $user = SQLSelectOne("SELECT * FROM tlg_user WHERE USER_ID LIKE '" . DBSafe($chat_id) . "';");
-        if($chat_id < 0 && substr($text, 0, strlen('@' . $bot_name)) === '@' . $bot_name) {
+        if($bot_name != '' && $chat_id < 0 && substr((string)$text, 0, strlen('@' . $bot_name)) === '@' . $bot_name) {
             $this->debug("Direct message to bot: ".$bot_name. " ($text)");
             $text = str_replace('@' . $bot_name, '', $text);
             $source_user = SQLSelectOne("SELECT * FROM tlg_user WHERE TRIM(NAME) LIKE '" . DBSafe(trim($username)) . "'");
@@ -1461,7 +1488,7 @@ class telegram extends module {
             $this->debug("Chatid: ".$chat_id."; Bot-name: ".$bot_name."; Message: ".$text);
         }
 
-        if($this->config['TLG_REG_USER'] && ($text == "/start" || $text == "/start@" . $bot_name)) {
+        if($this->config['TLG_REG_USER'] && ($text == "/start" || ($bot_name != '' && $text == "/start@" . $bot_name))) {
             // если нет добавляем
             if(!$user['ID']) {
                 $user['USER_ID'] = $chat_id;
@@ -1526,8 +1553,8 @@ class telegram extends module {
                     try {
                         eval($event['CODE']);
                     }
-                    catch(Exception $e) {
-                        registerError('telegram', sprintf('Exception in "%s" method ' . $e->getMessage(), $text));
+                    catch(Throwable $e) {
+                        registerError('telegram', 'Exception in "' . (isset($text) ? $text : '') . '" method ' . $e->getMessage());
                     }
                 }
                 if($skip) {
@@ -1535,6 +1562,10 @@ class telegram extends module {
                     break;
                 }
             }
+            return;
+        }
+        // callback data is not a text message
+        if($callback) {
             return;
         }
 
@@ -1564,8 +1595,8 @@ class telegram extends module {
                         try {
                             eval($event['CODE']);
                         }
-                        catch(Exception $e) {
-                            registerError('telegram', sprintf('Exception in "%s" method ' . $e->getMessage(), $text));
+                        catch(Throwable $e) {
+                            registerError('telegram', 'Exception in "' . (isset($text) ? $text : '') . '" method ' . $e->getMessage());
                         }
                     }
                     if($skip) {
@@ -1576,7 +1607,13 @@ class telegram extends module {
                 return;
         }
         //permission download file
-        if($user['DOWNLOAD'] == 1) {
+        $file_path = "";
+        $sticker_id = "";
+        $has_file = ($photo_id || $document || $audio || $voice || $video || $sticker);
+        if($user['DOWNLOAD'] == 1 && $has_file && $this->config['TLG_STORAGE'] == '') {
+            $this->warning("Storage path is empty, file from " . $chat_id . " is not saved");
+        }
+        if($user['DOWNLOAD'] == 1 && $has_file && $this->config['TLG_STORAGE'] != '') {
                 $type = 0;
                 //папку с файлами в настройках
                 $storage = $this->config['TLG_STORAGE'] . DIRECTORY_SEPARATOR;
@@ -1638,6 +1675,11 @@ class telegram extends module {
                     $sticker_id = $sticker["file_id"];
                     $type = 7;
                 }
+                if($file_path && !isset($file["result"]["file_path"])) {
+                    // getFile failed (e.g. file is bigger than 20 MB)
+                    $this->warning("Can't get file from " . $chat_id . ": " . (isset($file['description']) ? $file['description'] : 'unknown error'));
+                    $file_path = "";
+                }
                 if($file_path) {
                     // качаем файл
                     $path_parts = pathinfo($file_path);
@@ -1646,14 +1688,14 @@ class telegram extends module {
                     $res = $this->telegramBot->downloadFile($file["result"]["file_path"], $file_path);
                     $this->debug($res);
                 }
-                if($voice && $user['PLAY'] == 1) {
+                if($voice && $file_path && $user['PLAY'] == 1) {
                     //проиграть голосовое сообщение
                     $this->info("Play voice from " . $chat_id . " - " . $file_path);
                     @touch($file_path);
                     if ($this->config['TLG_PLAYER'] == 2)
                         playMedia($file_path, 'localhost', true);
                     else
-                        playSound($file_path, 1, $level);
+                        playSound($file_path, 1);
                 }
                 if($file_path || $sticker_id) {
                     // get events
@@ -1664,8 +1706,8 @@ class telegram extends module {
                             try {
                                 eval($event['CODE']);
                             }
-                            catch(Exception $e) {
-                                registerError('telegram', sprintf('Exception in "%s" method ' . $e->getMessage(), $text));
+                            catch(Throwable $e) {
+                                registerError('telegram', 'Exception in "' . (isset($text) ? $text : '') . '" method ' . $e->getMessage());
                             }
                         }
                         if($skip) {
@@ -1688,8 +1730,8 @@ class telegram extends module {
                     try {
                         eval($event['CODE']);
                     }
-                    catch(Exception $e) {
-                        registerError('telegram', sprintf('Exception in "%s" method ' . $e->getMessage(), $text));
+                    catch(Throwable $e) {
+                        registerError('telegram', 'Exception in "' . (isset($text) ? $text : '') . '" method ' . $e->getMessage());
                     }
                 }
                 if($skip) {
@@ -1714,7 +1756,7 @@ class telegram extends module {
                     // поиск полного соответствия команды
                     $sql = "SELECT * FROM tlg_cmd where tlg_cmd.TITLE='" . DBSafe($text) . "' and (ACCESS=3  OR ((select count(*) from tlg_user_cmd where tlg_user_cmd.USER_ID=" . $user['ID'] . " and tlg_cmd.ID=tlg_user_cmd.CMD_ID)>0 and ACCESS>0))";
                     $cmd = SQLSelectOne($sql);
-                    if (count($cmd) == 0)
+                    if (empty($cmd['ID']))
                     {
                         // команда - все что до пробела
                         $command = explode(' ',$text)[0]; 
@@ -1747,8 +1789,8 @@ class telegram extends module {
                                     $this->info("Send result to " . $chat_id . ". Command:" . $text . " Result:" . $success);
                                 }
                             }
-                            catch(Exception $e) {
-                                registerError('telegram', sprintf('Exception in "%s" method ' . $e->getMessage(), $text));
+                            catch(Throwable $e) {
+                                registerError('telegram', 'Exception in "' . (isset($text) ? $text : '') . '" method ' . $e->getMessage());
                                 $keyb = $this->getKeyb($user);
                                 $content = array(
                                     'chat_id' => $chat_id,
@@ -1771,7 +1813,11 @@ class telegram extends module {
 	function execCommand($chat_id, $command)
 	{
 		$user = SQLSelectOne("SELECT * FROM tlg_user WHERE USER_ID LIKE '" . DBSafe($chat_id) . "';");
-		$cmd = SQLSelectOne("SELECT * FROM tlg_cmd INNER JOIN tlg_user_cmd on tlg_cmd.ID=tlg_user_cmd.CMD_ID where (ACCESS=3  OR (tlg_user_cmd.USER_ID=" . $user['ID'] . " and ACCESS>0)) and '" . DBSafe($command) . "' LIKE CONCAT(TITLE,'%');");
+		if (empty($user['ID'])) {
+			$this->info("execCommand => Unknown user " . $chat_id);
+			return;
+		}
+		$cmd = SQLSelectOne("SELECT * FROM tlg_cmd where (ACCESS=3  OR ((select count(*) from tlg_user_cmd where tlg_user_cmd.USER_ID=" . (int)$user['ID'] . " and tlg_cmd.ID=tlg_user_cmd.CMD_ID)>0 and ACCESS>0)) and '" . DBSafe($command) . "' LIKE CONCAT(TITLE,'%') ORDER BY LENGTH(TITLE) DESC;");
         if($cmd['ID']) {
 			$this->info("execCommand => Find command");
             if($cmd['CODE']) {
@@ -1792,8 +1838,8 @@ class telegram extends module {
                         $this->info("Send result to " . $chat_id . ". Command:" . $text . " Result:" . $success);
                     }
                 }
-                catch(Exception $e) {
-                    registerError('telegram', sprintf('Exception in "%s" method: %s' . $e->getMessage(), $text));
+                catch(Throwable $e) {
+                    registerError('telegram', 'Exception in "' . $text . '" method: ' . $e->getMessage());
                 }
 			}
         }
@@ -1808,11 +1854,28 @@ class telegram extends module {
                 $content = $raw['content'];
                 if (isset($content['text']))
                     $content['text'] = $content['text']. " (повторная отправка от ".$data['CREATED'].")";
-                
+                // files are stored as arrays in JSON - restore them
+                $lost = false;
+                foreach ($content as $ckey => $cvalue) {
+                    if (!is_array($cvalue)) continue;
+                    if (isset($cvalue['name']) && file_exists($cvalue['name']))
+                        $content[$ckey] = curl_file_create($cvalue['name'], isset($cvalue['mime']) ? $cvalue['mime'] : '', isset($cvalue['postname']) ? $cvalue['postname'] : '');
+                    else
+                        $lost = true;
+                }
+                if ($lost) {
+                    $data['DIRECTION'] = 4;
+                    SQLUpdate("tlg_history", $data);
+                    continue;
+                }
                 $res = $this->telegramBot->endpoint($raw['endpoint'], $content);
                 $this->debug($res);
-                if ($res['ok']){
+                if (!empty($res['ok'])){
                     $data['DIRECTION'] = 3;
+                    SQLUpdate("tlg_history", $data);
+                } elseif (is_array($res) && !isset($res['curl_error'])) {
+                    // rejected by Telegram - retrying is useless
+                    $data['DIRECTION'] = 4;
                     SQLUpdate("tlg_history", $data);
                 }
             }
@@ -1823,9 +1886,12 @@ class telegram extends module {
             }
          }
          // clear history (older 7 days default)
-         $day = "7";
-         if ($this->config['TLG_HISTORY_DAYS'])
-             $day = $this->config['TLG_HISTORY_DAYS'];
+         if (time() - $this->last_cleanup < 3600)
+             return;
+         $this->last_cleanup = time();
+         $day = (int)$this->config['TLG_HISTORY_DAYS'];
+         if ($day <= 0)
+             $day = 7;
          SQLExec("DELETE FROM tlg_history WHERE CREATED < NOW() - INTERVAL ".$day." DAY");
     }
     
@@ -1901,14 +1967,15 @@ class telegram extends module {
             $rec["RAW"] = json_encode($data,JSON_UNESCAPED_UNICODE);
         else
         {
-            $rec["MESSAGE"] = $this->utf8_4byte_to_2byte($rec["MESSAGE"]);
+            if (isset($rec["MESSAGE"]))
+                $rec["MESSAGE"] = $this->utf8_4byte_to_2byte($rec["MESSAGE"]);
             $rec["RAW"] = json_encode($data);
         }
         try{
             SQLInsert("tlg_history", $rec);
         }
-        catch(Exception $e) {
-            registerError('telegram', sprintf('Exception in "%s" method: %s' . $e->getMessage(), json_encode($rec)));
+        catch(Throwable $e) {
+            registerError('telegram', 'Exception in "saveData" method: ' . $e->getMessage() . ' ' . json_encode($rec));
         }
     }
 
@@ -1973,7 +2040,7 @@ class telegram extends module {
                             $silent = false;
                         else
                             $silent = true;
-                        $url=BASE_URL."/ajax/telegram.html?sendMessage=1&user=".$user_id."&text=".urlencode($reply)."&image=".urlencode($image)."&silent=".$silent;
+                        $url=BASE_URL."/ajax/telegram.html?sendMessage=1&user=".urlencode($user_id)."&text=".urlencode($reply)."&image=".urlencode($image)."&silent=".$silent;
                         getURLBackground($url,0);
                     }
                 }
@@ -1996,7 +2063,7 @@ class telegram extends module {
         //Telegram events
         $events = SQLSelect("SELECT `ID`,`TITLE`, `DESCRIPTION` FROM `tlg_event` where `TITLE` like '%" . DBSafe($data) . "%' OR `DESCRIPTION` like '%" . DBSafe($data) . "%' OR `CODE` like '%" . DBSafe($data) . "%'  order by TITLE");
         foreach($events as $event){
-            $res[]= '<span class="label label-info">Event</span>&nbsp;<a href="/panel/telegram.html?md=telegram&inst=adm&view_mode=event_edit&id=' . $event['ID'] . '.html">' . $event['TITLE'].($cmd['DESCRIPTION'] ? '<small style="color: gray;padding-left: 5px;"><i class="glyphicon glyphicon-arrow-right" style="font-size: .8rem;vertical-align: text-top;color: lightgray;"></i> ' . $cmd['DESCRIPTION'] . '</small>' : ''). '</a>';
+            $res[]= '<span class="label label-info">Event</span>&nbsp;<a href="/panel/telegram.html?md=telegram&inst=adm&view_mode=event_edit&id=' . $event['ID'] . '.html">' . $event['TITLE'].($event['DESCRIPTION'] ? '<small style="color: gray;padding-left: 5px;"><i class="glyphicon glyphicon-arrow-right" style="font-size: .8rem;vertical-align: text-top;color: lightgray;"></i> ' . $event['DESCRIPTION'] . '</small>' : ''). '</a>';
         }
         return $res;
     }
