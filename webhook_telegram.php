@@ -9,6 +9,8 @@
  */
 //
 //
+// the cycle drops the connection right after sending an update
+ignore_user_abort(true);
 include_once("./config.php");
 include_once("./lib/loader.php");
 // connecting to database
