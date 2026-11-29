@@ -235,7 +235,10 @@ class telegram extends module {
             } else {
                 $path = ROOT . 'cms/debmes';
             }
-            $filename=$path.'/'.date('Y-m-d').'_telegram.log';
+            // current core keeps logs in per-day folders
+            $filename=$path.'/'.date('Y-m-d').'/telegram.log';
+            if (!file_exists($filename))
+                $filename=$path.'/'.date('Y-m-d').'_telegram.log';
             if (!file_exists($filename))
             {
                 echo "Empty log...";
@@ -2026,6 +2029,7 @@ class telegram extends module {
         SQLExec('DROP TABLE IF EXISTS tlg_user');
         SQLExec('DROP TABLE IF EXISTS tlg_cmd');
         SQLExec('DROP TABLE IF EXISTS tlg_event');
+        SQLExec('DROP TABLE IF EXISTS tlg_history');
         unsubscribeFromEvent($this->name, 'SAY');
         unsubscribeFromEvent($this->name, 'SAYTO');
         unsubscribeFromEvent($this->name, 'SAYREPLY');
